@@ -1,0 +1,25 @@
+<!-- templates/index.html -->
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Random Collage</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/base.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/animations.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/responsive.css') }}">
+</head>
+<body>
+    <div class="nav">
+        <a href="/">Home</a>
+        <a href="/manage">Manage Folders</a>
+    </div>
+    <h1>Random Collage</h1>
+    <div class="collage-container">
+        <img src="{{ collage_url }}" alt="Collage" id="collage-img">
+    </div>
+    <div class="button-group" style="display: flex; gap: 16px; margin: 20px 0;">
+        <a href="/" class="button">⟳ Обновить коллаж</a>
+        <a href="/download-collage" class="download-btn" download>⬇ Скачать коллаж</a>
+    </div>
+</body>
+</html>

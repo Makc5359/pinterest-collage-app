@@ -1,0 +1,39 @@
+/* responsive.css – адаптивность */
+@media (max-width: 768px) {
+    body {
+        padding: 1.2rem;
+    }
+    h1 { font-size: 2rem; }
+    .gallery {
+        grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+        gap: 1rem;
+    }
+    .upload-zone {
+        padding: 1.5rem;
+    }
+    .toolbar {
+        flex-direction: column;
+        align-items: stretch;
+    }
+    .toolbar button {
+        width: 100%;
+    }
+    .nav {
+        flex-wrap: wrap;
+        gap: 1rem;
+    }
+}
+
+@media (max-width: 480px) {
+    .image-card .checkbox {
+        width: 18px;
+        height: 18px;
+    }
+    .folder-tabs {
+        flex-wrap: wrap;
+    }
+    .folder-tab {
+        flex: 1 0 40%;
+        text-align: center;
+    }
+}

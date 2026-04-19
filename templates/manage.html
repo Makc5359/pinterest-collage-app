@@ -1,0 +1,422 @@
+<!-- templates/manage.html -->
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Manage Folders</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/base.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/animations.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/responsive.css') }}">
+    <style>
+        /* Стиль для прогресс-бара */
+        #sync-progress {
+            width: 100%;
+            height: 8px;
+            margin-top: 10px;
+            display: none;
+            border-radius: 4px;
+            overflow: hidden;
+        }
+        #sync-progress::-webkit-progress-bar {
+            background-color: #f0f0f0;
+            border-radius: 4px;
+        }
+        #sync-progress::-webkit-progress-value {
+            background-color: #e60023;
+            border-radius: 4px;
+            transition: width 0.3s ease;
+        }
+        #sync-progress::-moz-progress-bar {
+            background-color: #e60023;
+            border-radius: 4px;
+        }
+        .status-message {
+            margin-left: 16px;
+            font-size: 0.95rem;
+        }
+    </style>
+</head>
+<body>
+    <div class="nav">
+        <a href="/">Home</a>
+        <a href="/manage">Manage Folders</a>
+    </div>
+    <h1>Manage Image Folders</h1>
+
+    <!-- Кнопка синхронизации с Pinterest -->
+    <div style="margin-bottom: 20px;">
+        <button id="sync-pinterest-btn" style="background: #e60023; color: white; padding: 10px 24px; border: none; border-radius: 40px; font-weight: 500; cursor: pointer;">
+            🔄 Загрузить недостающие фото из Pinterest
+        </button>
+        <span id="sync-status" class="status-message"></span>
+        <progress id="sync-progress" max="100" value="0"></progress>
+    </div>
+
+    <div class="folder-tabs">
+        {% for folder in folders %}
+        <div class="folder-tab" data-folder="{{ folder.key }}">{{ folder.name }}</div>
+        {% endfor %}
+    </div>
+
+    <div>
+        <h3>Upload to <span id="current-folder-label">{{ folders[0].name }}</span></h3>
+        <div id="drop-zone-manage" class="upload-zone">
+            <p>Drag & drop images here (multiple allowed) or click to select</p>
+            <input type="file" id="file-input-manage" accept="image/*" multiple style="display: none;">
+        </div>
+    </div>
+
+    <div class="toolbar">
+        <button id="select-all-btn">Выделить всё</button>
+        <button id="deselect-all-btn">Снять выделение</button>
+        <button id="delete-selected-btn" style="background: #f44336; color: white;">Удалить выбранное</button>
+        <span id="selection-counter"></span>
+    </div>
+
+    <div id="status"></div>
+    <div id="gallery" class="gallery"></div>
+
+    <script id="folders-data" type="application/json">
+        {{ folders | tojson }}
+    </script>
+
+    <script>
+        (function() {
+            const foldersData = JSON.parse(document.getElementById('folders-data').textContent);
+            const folderKeys = foldersData.map(f => f.key);
+            const folderNames = foldersData.map(f => f.name);
+            const displayNameMap = {};
+            folderKeys.forEach((key, idx) => { displayNameMap[key] = folderNames[idx]; });
+
+            let currentFolder = folderKeys[0];
+            const galleryDiv = document.getElementById('gallery');
+            const statusDiv = document.getElementById('status');
+            const folderLabel = document.getElementById('current-folder-label');
+            const dropZone = document.getElementById('drop-zone-manage');
+            const fileInput = document.getElementById('file-input-manage');
+            const selectAllBtn = document.getElementById('select-all-btn');
+            const deselectAllBtn = document.getElementById('deselect-all-btn');
+            const deleteSelectedBtn = document.getElementById('delete-selected-btn');
+            const selectionCounter = document.getElementById('selection-counter');
+            const syncBtn = document.getElementById('sync-pinterest-btn');
+            const syncStatus = document.getElementById('sync-status');
+            const syncProgress = document.getElementById('sync-progress');
+
+            // ----- КУЛДАУН -----
+            const COOLDOWN_MINUTES = 1;
+            const STORAGE_KEY = 'pinterest_sync_cooldown';
+
+            function updateCooldownButton() {
+                const cooldownEnd = localStorage.getItem(STORAGE_KEY);
+                if (cooldownEnd) {
+                    const endTime = parseInt(cooldownEnd, 1);
+                    const now = Date.now();
+                    if (now < endTime) {
+                        const remainingSeconds = Math.ceil((endTime - now) / 100);
+                        syncBtn.disabled = true;
+                        syncStatus.innerHTML = `⏳ Следующая синхронизация доступна через ${formatTime(remainingSeconds)}`;
+                        startCooldownTimer(endTime);
+                        return true;
+                    } else {
+                        localStorage.removeItem(STORAGE_KEY);
+                    }
+                }
+                syncBtn.disabled = false;
+                syncStatus.innerHTML = '';
+                return false;
+            }
+
+            function formatTime(seconds) {
+                const m = Math.floor(seconds / 60);
+                const s = seconds % 60;
+                return `${m}:${s.toString().padStart(2, '0')}`;
+            }
+
+            let cooldownInterval = null;
+            function startCooldownTimer(endTime) {
+                if (cooldownInterval) clearInterval(cooldownInterval);
+                cooldownInterval = setInterval(() => {
+                    const now = Date.now();
+                    const remaining = Math.max(0, Math.ceil((endTime - now) / 1000));
+                    if (remaining <= 0) {
+                        clearInterval(cooldownInterval);
+                        cooldownInterval = null;
+                        localStorage.removeItem(STORAGE_KEY);
+                        syncBtn.disabled = false;
+                        syncStatus.innerHTML = '';
+                        syncProgress.style.display = 'none';
+                    } else {
+                        syncStatus.innerHTML = `⏳ Следующая синхронизация доступна через ${formatTime(remaining)}`;
+                    }
+                }, 500);
+            }
+
+            // Проверяем кулдаун при загрузке
+            updateCooldownButton();
+
+            // Обработчик кнопки синхронизации
+            syncBtn.addEventListener('click', async () => {
+                if (syncBtn.disabled) return;
+                if (!confirm('Начать синхронизацию всех папок с Pinterest? Это может занять некоторое время.')) return;
+
+                syncBtn.disabled = true;
+                syncStatus.innerHTML = '⏳ Синхронизация... (смотрите прогресс в терминале)';
+                syncProgress.style.display = 'block';
+                syncProgress.value = 0;
+                statusDiv.innerHTML = '';
+
+                // Имитируем анимацию прогресса (indeterminate)
+                let progressInterval = setInterval(() => {
+                    if (syncProgress.value < 90) {
+                        syncProgress.value += 1;
+                    }
+                }, 500);
+
+                try {
+                    const response = await fetch('/sync-all-pinterest', { method: 'POST' });
+                    clearInterval(progressInterval);
+                    const data = await response.json();
+
+                    if (data.success) {
+                        syncProgress.value = 100;
+                        let msg = `✅ Загружено ${data.total_downloaded} новых изображений.`;
+                        for (const [cat, info] of Object.entries(data.details)) {
+                            if (info.downloaded > 0) msg += `<br>${displayNameMap[cat]}: +${info.downloaded}`;
+                            if (info.error) msg += `<br><span style="color:red;">${displayNameMap[cat]}: ошибка ${info.error}</span>`;
+                        }
+                        syncStatus.innerHTML = msg;
+                        statusDiv.innerHTML = 'Синхронизация завершена. Обновите галерею.';
+                        loadGallery(currentFolder);
+
+                        // Устанавливаем кулдаун
+                        const endTime = Date.now() + COOLDOWN_MINUTES * 60 * 1000;
+                        localStorage.setItem(STORAGE_KEY, endTime);
+                        startCooldownTimer(endTime);
+                    } else {
+                        syncStatus.innerHTML = '❌ Ошибка синхронизации.';
+                        syncBtn.disabled = false;
+                        syncProgress.style.display = 'none';
+                    }
+                } catch (err) {
+                    clearInterval(progressInterval);
+                    syncStatus.innerHTML = '❌ Сетевая ошибка.';
+                    syncBtn.disabled = false;
+                    syncProgress.style.display = 'none';
+                } finally {
+                    // Оставляем прогресс-бар на 100% на пару секунд, потом прячем
+                    setTimeout(() => {
+                        syncProgress.style.display = 'none';
+                    }, 2000);
+                }
+            });
+
+            // ----- ОСТАЛЬНОЙ КОД УПРАВЛЕНИЯ (без изменений) -----
+            const tabs = document.querySelectorAll('.folder-tab');
+            tabs.forEach(tab => {
+                tab.addEventListener('click', () => {
+                    tabs.forEach(t => t.classList.remove('active'));
+                    tab.classList.add('active');
+                    currentFolder = tab.dataset.folder;
+                    folderLabel.textContent = displayNameMap[currentFolder];
+                    loadGallery(currentFolder);
+                });
+            });
+
+            document.querySelector(`[data-folder="${folderKeys[0]}"]`).classList.add('active');
+            loadGallery(folderKeys[0]);
+
+            dropZone.addEventListener('click', () => fileInput.click());
+
+            ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
+                dropZone.addEventListener(eventName, e => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                });
+            });
+
+            ['dragenter', 'dragover'].forEach(eventName => {
+                dropZone.addEventListener(eventName, () => dropZone.classList.add('dragover'));
+            });
+
+            ['dragleave', 'drop'].forEach(eventName => {
+                dropZone.addEventListener(eventName, () => dropZone.classList.remove('dragover'));
+            });
+
+            dropZone.addEventListener('drop', e => {
+                const files = e.dataTransfer.files;
+                if (files.length) handleFiles(files);
+            });
+
+            fileInput.addEventListener('change', e => {
+                if (fileInput.files.length) handleFiles(fileInput.files);
+            });
+
+            async function handleFiles(fileList) {
+                const files = Array.from(fileList).filter(f => f.type.startsWith('image/'));
+                if (files.length === 0) {
+                    statusDiv.innerHTML = '<span style="color:red;">No valid image files selected.</span>';
+                    return;
+                }
+
+                statusDiv.innerHTML = `Uploading ${files.length} file(s) to ${displayNameMap[currentFolder]}...<br>`;
+
+                const promises = files.map(file => {
+                    return uploadFile(file, currentFolder).then(result => {
+                        const el = document.createElement('div');
+                        el.className = 'file-status';
+                        if (result.success) {
+                            el.innerHTML = `<span style="color:green;">✓ ${file.name} → ${result.filename}</span>`;
+                        } else {
+                            el.innerHTML = `<span style="color:red;">✗ ${file.name}: ${result.error}</span>`;
+                        }
+                        statusDiv.appendChild(el);
+                    });
+                });
+
+                await Promise.allSettled(promises);
+                statusDiv.appendChild(document.createTextNode('All uploads completed.'));
+                fileInput.value = '';
+                loadGallery(currentFolder);
+            }
+
+            function uploadFile(file, category) {
+                const formData = new FormData();
+                formData.append('file', file);
+                formData.append('category', category);
+
+                return fetch('/upload', { method: 'POST', body: formData })
+                    .then(r => r.json())
+                    .catch(err => ({ success: false, error: 'Network error' }));
+            }
+
+            function getSelectedFilenames() {
+                const checkboxes = document.querySelectorAll('.image-card .checkbox:checked');
+                return Array.from(checkboxes).map(cb => cb.dataset.filename);
+            }
+
+            function updateSelectionCounter() {
+                const selected = getSelectedFilenames();
+                const total = document.querySelectorAll('.image-card').length;
+                selectionCounter.textContent = `Выбрано: ${selected.length} / ${total}`;
+            }
+
+            selectAllBtn.addEventListener('click', () => {
+                document.querySelectorAll('.image-card .checkbox').forEach(cb => {
+                    cb.checked = true;
+                    cb.closest('.image-card').classList.add('selected');
+                });
+                updateSelectionCounter();
+            });
+
+            deselectAllBtn.addEventListener('click', () => {
+                document.querySelectorAll('.image-card .checkbox').forEach(cb => {
+                    cb.checked = false;
+                    cb.closest('.image-card').classList.remove('selected');
+                });
+                updateSelectionCounter();
+            });
+
+            deleteSelectedBtn.addEventListener('click', async () => {
+                const selected = getSelectedFilenames();
+                if (selected.length === 0) {
+                    statusDiv.innerHTML = '<span style="color:orange;">Нет выбранных файлов.</span>';
+                    return;
+                }
+                if (!confirm(`Удалить ${selected.length} файл(ов)?`)) return;
+
+                statusDiv.innerHTML = `Удаление ${selected.length} файлов...`;
+                try {
+                    const response = await fetch(`/bulk-delete/${currentFolder}`, {
+                        method: 'POST',
+                        headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify({ filenames: selected })
+                    });
+                    const data = await response.json();
+                    if (data.success) {
+                        statusDiv.innerHTML = `<span style="color:green;">Удалено ${data.deleted} файлов. Перенумерация выполнена.</span>`;
+                        loadGallery(currentFolder);
+                    } else {
+                        statusDiv.innerHTML = `<span style="color:red;">Ошибка: ${data.error}</span>`;
+                    }
+                } catch (err) {
+                    statusDiv.innerHTML = '<span style="color:red;">Сетевая ошибка.</span>';
+                }
+            });
+
+            function loadGallery(folder) {
+                fetch(`/list/${folder}`)
+                    .then(r => r.json())
+                    .then(data => {
+                        if (data.images && data.images.length) {
+                            let html = '';
+                            data.images.forEach(img => {
+                                html += `
+                                    <div class="image-card">
+                                        <input type="checkbox" class="checkbox" data-filename="${img}">
+                                        <img src="/thumbnail/${folder}/${img}" alt="${img}">
+                                        <div style="margin-top: 8px; font-size: 0.8rem; word-break: break-all;">${img}</div>
+                                        <button class="delete-btn" data-folder="${folder}" data-filename="${img}">Удалить</button>
+                                    </div>
+                                `;
+                            });
+                            galleryDiv.innerHTML = html;
+
+                            document.querySelectorAll('.image-card .checkbox').forEach(cb => {
+                                cb.addEventListener('change', function(e) {
+                                    this.closest('.image-card').classList.toggle('selected', this.checked);
+                                    updateSelectionCounter();
+                                    e.stopPropagation();
+                                });
+                            });
+
+                            document.querySelectorAll('.image-card').forEach(card => {
+                                card.addEventListener('click', function(e) {
+                                    if (e.target.classList.contains('delete-btn') || 
+                                        e.target.classList.contains('checkbox')) {
+                                        return;
+                                    }
+                                    const checkbox = this.querySelector('.checkbox');
+                                    if (checkbox) {
+                                        checkbox.checked = !checkbox.checked;
+                                        this.classList.toggle('selected', checkbox.checked);
+                                        checkbox.dispatchEvent(new Event('change', { bubbles: true }));
+                                    }
+                                });
+                            });
+
+                            document.querySelectorAll('.delete-btn').forEach(btn => {
+                                btn.addEventListener('click', deleteSingleImage);
+                            });
+
+                            updateSelectionCounter();
+                        } else {
+                            galleryDiv.innerHTML = '<p>Нет изображений в этой папке.</p>';
+                            selectionCounter.textContent = 'Выбрано: 0 / 0';
+                        }
+                    });
+            }
+
+            async function deleteSingleImage(e) {
+                e.stopPropagation();
+                const btn = e.target;
+                const folder = btn.dataset.folder;
+                const filename = btn.dataset.filename;
+                if (!confirm(`Удалить ${filename}?`)) return;
+
+                try {
+                    const response = await fetch(`/delete/${folder}/${filename}`, { method: 'DELETE' });
+                    const data = await response.json();
+                    if (data.success) {
+                        statusDiv.innerHTML = `<span style="color:green;">Удалён ${filename}. Перенумерация выполнена.</span>`;
+                        loadGallery(folder);
+                    } else {
+                        statusDiv.innerHTML = `<span style="color:red;">Ошибка удаления.</span>`;
+                    }
+                } catch (err) {
+                    statusDiv.innerHTML = '<span style="color:red;">Сетевая ошибка.</span>';
+                }
+            }
+        })();
+    </script>
+</body>
+</html>

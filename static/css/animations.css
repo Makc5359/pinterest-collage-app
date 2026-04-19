@@ -1,0 +1,59 @@
+/* animations.css – ключевые кадры и применение */
+
+/* Fade-in при загрузке страницы */
+@keyframes fadeIn {
+    from { opacity: 0; transform: translateY(8px); }
+    to   { opacity: 1; transform: translateY(0); }
+}
+body {
+    animation: fadeIn 0.5s ease-out;
+}
+
+/* Пульсация для кнопки обновления */
+@keyframes subtlePulse {
+    0% { transform: scale(1); }
+    50% { transform: scale(1.02); }
+    100% { transform: scale(1); }
+}
+a[href="/"]:hover {
+    animation: subtlePulse 0.8s infinite;
+}
+
+/* Появление карточек */
+.image-card {
+    animation: cardAppear 0.3s ease-out;
+}
+@keyframes cardAppear {
+    0% { opacity: 0; transform: scale(0.95); }
+    100% { opacity: 1; transform: scale(1); }
+}
+
+/* Анимация для зоны загрузки */
+.upload-zone {
+    transition: all 0.25s;
+}
+.upload-zone:hover {
+    transform: translateY(-2px);
+}
+
+/* Легкое покачивание для иконок (если добавим) */
+@keyframes gentleWave {
+    0%,100% { transform: rotate(0deg); }
+    25% { transform: rotate(2deg); }
+    75% { transform: rotate(-2deg); }
+}
+.download-btn {
+    transition: transform 0.2s, background 0.2s;
+}
+.download-btn:hover {
+    transform: scale(1.02);
+}
+
+/* Анимация появления статуса */
+#upload-status div, #status div {
+    animation: slideIn 0.2s;
+}
+@keyframes slideIn {
+    from { opacity: 0; transform: translateX(-10px); }
+    to   { opacity: 1; transform: translateX(0); }
+}
